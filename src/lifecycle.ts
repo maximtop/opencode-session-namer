@@ -243,29 +243,27 @@ export const createLifecycle = async (host: NamingHost) => {
     };
 
     /**
-     * Re-applies our title exactly once when a late re-write of the recorded
-     * auto-title overwrites it before the first idle. A title from any other
-     * source — a manual rename, another tool — is never touched: it wins and
-     * closes the correction window.
+     * Re-applies our title exactly once when a title arrives over it before
+     * the first idle: a re-write of the recorded auto-title, or the first
+     * title after a rename that replaced the default title — it was never
+     * observed, so it is treated as that auto-title, the same ambiguity as
+     * classifying the first title before a rename. Any other title wins
+     * and closes the correction window.
      * @param sessionID session whose title changed
      * @param info session info from the session.updated event
+     * @param lateAutoTitle true when info.title is the unobserved auto-title
      * @param signal cancellation of pending operations
      */
     const applyLateAutoTitle = async (
         sessionID: string,
         info: SessionInfo,
+        lateAutoTitle: boolean,
         signal: AbortSignal,
     ): Promise<void> => {
         const applied = state.appliedTitles[sessionID];
         const rec = tracked.get(sessionID);
-        if (!rec) {
-            return;
-        }
-        // A rename that replaced the host's unassigned title saw no
-        // auto-title; the first title change before the first idle is it.
-        const lateAutoTitle = rec.autoTitle === undefined
-            && rec.renamedFromDefault === true;
-        if (!applied || (rec.autoTitle === undefined && !lateAutoTitle)) {
+        if (!applied || !rec
+            || (rec.autoTitle === undefined && !lateAutoTitle)) {
             return;
         }
         signal.throwIfAborted();
@@ -301,6 +299,10 @@ export const createLifecycle = async (host: NamingHost) => {
     /**
      * Closes the window on foreign titles, even during another correction,
      * and serializes eligible corrections within the session's lifetime.
+     * A title that no recorded auto-title explains is eligible only when
+     * our rename replaced the default title: it is the first title after the
+     * rename, which the pre-rename classification would also call the
+     * auto-title.
      * @param sessionID session whose title notification arrived
      * @param info title evidence used to decide correction eligibility
      */
@@ -337,7 +339,12 @@ export const createLifecycle = async (host: NamingHost) => {
         await runJob(async () => {
             try {
                 signal.throwIfAborted();
-                await applyLateAutoTitle(sessionID, info, signal);
+                await applyLateAutoTitle(
+                    sessionID,
+                    info,
+                    lateAutoTitle,
+                    signal,
+                );
             } finally {
                 correcting.delete(sessionID);
             }
@@ -410,10 +417,12 @@ export const createLifecycle = async (host: NamingHost) => {
          * fast path (rename right after the first user message — long first
          * turns would otherwise delay the rename until the first idle).
          * `session.updated` tells the built-in auto-title apart from manual
-         * renames and corrects a late re-write of the recorded auto-title
-         * once, before the first idle. `session.idle` is the fallback path
-         * for sessions restored before the plugin saw their first message.
-         * `session.deleted` drops tracking for removed sessions.
+         * renames and corrects a late title once, before the first idle: a
+         * re-write of the recorded auto-title, or the first title after a
+         * rename that replaced the default title. `session.idle` is the
+         * fallback path for sessions restored before the plugin saw their
+         * first message. `session.deleted` drops tracking for removed
+         * sessions.
          * @param input opencode event envelope
          * @param input.event the event payload
          */
