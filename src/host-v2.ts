@@ -204,6 +204,22 @@ export class V2Host implements NamingHost {
                     type: EventType.SessionIdle,
                     properties: { sessionID: event.data.sessionID },
                 };
+            case EventType.ExecutionSucceeded:
+            case EventType.ExecutionFailed:
+                return {
+                    type: EventType.SessionIdle,
+                    properties: { sessionID: event.data.sessionID },
+                };
+            case EventType.ExecutionInterrupted:
+                // A shutdown keeps the execution claim; the resumed drain
+                // continues the turn, so it is not an idle boundary.
+                if (event.data.reason === 'shutdown') {
+                    return undefined;
+                }
+                return {
+                    type: EventType.SessionIdle,
+                    properties: { sessionID: event.data.sessionID },
+                };
             default:
                 return undefined;
         }

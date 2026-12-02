@@ -2586,6 +2586,35 @@ it('V2 known locationless events do not need a session lookup', async () => {
     }
 });
 
+it('V2 execution outcomes close the idle window', () => {
+    const sessionID = 'ses_execution';
+    const event = (
+        type: string,
+        data: Record<string, unknown>,
+    ) => ({
+        id: `evt_${type}`,
+        created: 1,
+        type,
+        durable: { aggregateID: sessionID, seq: 1, version: 0 },
+        data,
+    }) as unknown as Parameters<typeof V2Host.normalizeEvent>[0];
+    const idle = { type: EventType.SessionIdle, properties: { sessionID } };
+    const succeeded = event('session.execution.succeeded', { sessionID });
+    const failed = event('session.execution.failed', { sessionID });
+    const interrupted = event('session.execution.interrupted', {
+        sessionID, reason: 'user',
+    });
+    const shutdown = event('session.execution.interrupted', {
+        sessionID, reason: 'shutdown',
+    });
+    const started = event('session.execution.started', { sessionID });
+    expect(V2Host.normalizeEvent(succeeded)).toEqual(idle);
+    expect(V2Host.normalizeEvent(failed)).toEqual(idle);
+    expect(V2Host.normalizeEvent(interrupted)).toEqual(idle);
+    expect(V2Host.normalizeEvent(shutdown)).toBeUndefined();
+    expect(V2Host.normalizeEvent(started)).toBeUndefined();
+});
+
 it('session replay memory stays bounded and refreshes active entries', async () => {
     const { rememberSession, MAX_RECENT_SESSIONS } = await import('../src/session-cache');
     const cache = new Map<string, number>();
