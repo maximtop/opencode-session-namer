@@ -5,7 +5,10 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import type { LogFn, State } from './types';
 
 const STATE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
-const LOCK_TTL_MS = 10 * 1000;
+// The lock section is a small file read and write. A stale lock is removed
+// after this TTL, which is shorter than the wait so the stale path is
+// reachable before a writer gives up.
+const LOCK_TTL_MS = 2 * 1000;
 const LOCK_WAIT_MS = 5 * 1000;
 const LOCK_RETRY_MS = 10;
 
@@ -60,6 +63,19 @@ function pruneAppliedTitles(
 }
 
 /**
+ * Returns a copy with expired entries removed.
+ * @param state state to prune
+ * @returns pruned copy
+ */
+function prunedState(state: State): State {
+    const processed = prune(state.processed);
+    return {
+        processed,
+        appliedTitles: pruneAppliedTitles(state.appliedTitles, processed),
+    };
+}
+
+/**
  * Monotonic counter for tmp names — concurrent writers must never share one
  * tmp path.
  */
@@ -67,30 +83,31 @@ let tmpSeq = 0;
 
 /**
  * Reads and prunes the state file. A missing file is a normal first run
- * (silent); an unreadable or corrupt file is real data loss and is logged.
+ * (silent). If the file is unreadable or corrupt, the function logs the
+ * error and returns undefined so a later write does not replace unknown
+ * history.
  * @param log optional leveled logger for load failures
- * @returns rename-once state
+ * @returns rename-once state, or undefined when the file cannot be read
  */
-async function readState(log?: LogFn): Promise<State> {
+async function readState(log?: LogFn): Promise<State | undefined> {
     let parsed: unknown;
     try {
         parsed = JSON.parse(await fsp.readFile(stateFile(), 'utf8'));
     } catch (e) {
-        if ((e as NodeJS.ErrnoException).code !== 'ENOENT') {
-            log?.('warn', 'session-namer state unreadable, starting fresh', {
-                error: String(e),
-            });
+        if ((e as NodeJS.ErrnoException).code === 'ENOENT') {
+            return { processed: {}, appliedTitles: {} };
         }
-        return { processed: {}, appliedTitles: {} };
+        log?.('warn', 'session-namer state unreadable', {
+            error: String(e),
+        });
+        return undefined;
     }
-    const processed = prune((parsed as Record<string, unknown>)?.processed);
-    return {
-        processed,
-        appliedTitles: pruneAppliedTitles(
-            (parsed as Record<string, unknown>)?.appliedTitles,
-            processed,
-        ),
-    };
+    return prunedState({
+        processed: (parsed as Record<string, unknown>)?.processed as
+            Record<string, number>,
+        appliedTitles: (parsed as Record<string, unknown>)?.appliedTitles as
+            Record<string, string>,
+    });
 }
 
 /**
@@ -100,14 +117,13 @@ async function readState(log?: LogFn): Promise<State> {
  * logged, never thrown.
  * @param state state to persist
  * @param log optional leveled logger for write failures
- * @returns the pruned state that was written
+ * @returns the pruned state that was written, or undefined on failure
  */
-async function writeState(state: State, log?: LogFn): Promise<State> {
-    const processed = prune(state.processed);
-    const next: State = {
-        processed,
-        appliedTitles: pruneAppliedTitles(state.appliedTitles, processed),
-    };
+async function writeState(
+    state: State,
+    log?: LogFn,
+): Promise<State | undefined> {
+    const next = prunedState(state);
     tmpSeq += 1;
     const tmp = `${stateFile()}.${process.pid}.${tmpSeq}.tmp`;
     // A crash between the tmp write and the rename leaves an orphaned tmp
@@ -116,13 +132,14 @@ async function writeState(state: State, log?: LogFn): Promise<State> {
     try {
         await fsp.writeFile(tmp, JSON.stringify(next));
         await fsp.rename(tmp, stateFile());
+        return next;
     } catch (e) {
         log?.('warn', 'failed to persist session-namer state', {
             error: String(e),
         });
         await fsp.rm(tmp, { force: true }).catch(() => {});
+        return undefined;
     }
-    return next;
 }
 
 /**
@@ -147,19 +164,36 @@ async function tryLock(): Promise<string | undefined> {
  * removed after the TTL. A writer that waits past the timeout proceeds
  * unlocked so a stuck lock cannot stop naming; the warning records it.
  * @param log optional leveled logger for lock failures
- * @returns release callback
+ * @returns release callback, or undefined when the lock is unavailable
  */
-async function acquireLock(log?: LogFn): Promise<() => Promise<void>> {
+async function acquireLock(
+    log?: LogFn,
+): Promise<(() => Promise<void>) | undefined> {
     const started = Date.now();
-    await fsp.mkdir(dirname(stateFile()), { recursive: true });
+    try {
+        await fsp.mkdir(dirname(stateFile()), { recursive: true });
+    } catch (e) {
+        log?.('warn', 'session-namer state lock unavailable', {
+            error: String(e),
+        });
+        return undefined;
+    }
     for (;;) {
-        const token = await tryLock();
+        let token: string | undefined;
+        try {
+            token = await tryLock();
+        } catch (e) {
+            log?.('warn', 'session-namer state lock unavailable', {
+                error: String(e),
+            });
+            return undefined;
+        }
         if (token !== undefined) {
             return async () => {
                 const current = await fsp.readFile(lockFile(), 'utf8')
                     .catch(() => '');
                 if (current === token) {
-                    await fsp.rm(lockFile(), { force: true });
+                    await fsp.rm(lockFile(), { force: true }).catch(() => {});
                 }
             };
         }
@@ -167,8 +201,12 @@ async function acquireLock(log?: LogFn): Promise<() => Promise<void>> {
             .then((info) => Date.now() - info.mtimeMs > LOCK_TTL_MS)
             .catch(() => false);
         if (stale) {
-            await fsp.rm(lockFile(), { force: true }).catch(() => {});
-            continue;
+            const removed = await fsp.rm(lockFile(), { force: true })
+                .then(() => true)
+                .catch(() => false);
+            if (removed) {
+                continue;
+            }
         }
         if (Date.now() - started >= LOCK_WAIT_MS) {
             log?.('warn', 'session-namer state lock timeout', {
@@ -186,15 +224,17 @@ async function acquireLock(log?: LogFn): Promise<() => Promise<void>> {
  * @returns rename-once state
  */
 export async function loadState(log?: LogFn): Promise<State> {
-    return readState(log);
+    return (await readState(log)) ?? { processed: {}, appliedTitles: {} };
 }
 
 /**
- * Applies one change to the on-disk state under the shared lock, then
- * refreshes the caller's copy. Reading the file inside the lock keeps a
- * stale in-memory copy from dropping another instance's entries.
- * @param state caller's state, refreshed after the write
- * @param mutate returns the state to persist, built from the fresh read
+ * Applies one change to the caller's copy immediately, then persists it
+ * best effort. The immediate update keeps event handlers consistent while
+ * the lock and the file write are pending. Persistence re-reads the file
+ * under the lock so a stale in-memory copy cannot drop another instance's
+ * entries. This function never throws.
+ * @param state caller's state, updated before persistence
+ * @param mutate pure function returning the state to persist
  * @param log optional leveled logger for lock and write failures
  */
 export async function updateState(
@@ -202,17 +242,52 @@ export async function updateState(
     mutate: (current: State) => State,
     log?: LogFn,
 ): Promise<void> {
-    const release = await acquireLock(log);
     try {
-        const current = await readState(log);
-        const next = mutate(current);
-        const written = await writeState(next, log);
-        // Refresh the caller's copy while the lock is held, so overlapping
-        // local writers cannot overwrite a newer copy after release.
+        const next = mutate(state);
         const target = state;
-        target.processed = written.processed;
-        target.appliedTitles = written.appliedTitles;
-    } finally {
-        await release();
+        target.processed = next.processed;
+        target.appliedTitles = next.appliedTitles;
+    } catch (e) {
+        log?.('warn', 'session-namer state update failed', {
+            error: String(e),
+        });
+        return;
+    }
+    try {
+        const release = await acquireLock(log);
+        if (!release) {
+            return;
+        }
+        try {
+            const current = await readState(log);
+            if (!current) {
+                return;
+            }
+            const written = await writeState(mutate(current), log);
+            if (!written) {
+                return;
+            }
+            // Keep the caller's entries (including changes from a failed
+            // write) and add the entries another instance persisted.
+            const merged = prunedState({
+                processed: {
+                    ...written.processed,
+                    ...state.processed,
+                },
+                appliedTitles: {
+                    ...written.appliedTitles,
+                    ...state.appliedTitles,
+                },
+            });
+            const target = state;
+            target.processed = merged.processed;
+            target.appliedTitles = merged.appliedTitles;
+        } finally {
+            await release();
+        }
+    } catch (e) {
+        log?.('warn', 'session-namer state persist failed', {
+            error: String(e),
+        });
     }
 }

@@ -82,6 +82,7 @@ are protected.
 ├── .github/workflows/         # PR checks; release-please + npm publish
 ├── .sdd/                      # local active and completed SDD records
 ├── tests/session-namer.test.ts # vitest suite with a mock opencode client
+├── tests/state.test.ts # state file lock, merge and failure tests
 ├── package.json               # scripts and dev dependencies
 ├── tsconfig.json              # strict TS, noEmit
 ├── .eslintrc.cjs              # airbnb + airbnb-typescript + jsdoc
@@ -238,8 +239,8 @@ inside its adapter rather than duplicating it in each prompt helper.
 
 ### Testing
 
-- Single suite at `tests/session-namer.test.ts`; vitest is configured in
-  `vitest.config.ts` with a 30s timeout for real `gh` calls.
+- Suites at `tests/session-namer.test.ts` and `tests/state.test.ts`; vitest
+  is configured in `vitest.config.ts` with a 30s timeout for real `gh` calls.
 - Tests drive V1 hooks, the V2 event stream and the shared lifecycle with
   mock SDK contexts and assert captured title writes; prefer behavior-level
   assertions over internals.

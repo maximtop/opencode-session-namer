@@ -1,13 +1,18 @@
 import { promises as fsp } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it } from 'vitest';
 import { loadState, updateState } from '../src/state';
+import type { State } from '../src/types';
 
-const tmp = await fsp.mkdtemp(join(tmpdir(), 'session-namer-state-'));
-process.env.SESSION_NAMER_STATE = join(tmp, 'state.json');
+let tmp = '';
 
-afterAll(async () => {
+beforeEach(async () => {
+    tmp = await fsp.mkdtemp(join(tmpdir(), 'session-namer-state-'));
+    process.env.SESSION_NAMER_STATE = join(tmp, 'state.json');
+});
+
+afterEach(async () => {
     await fsp.rm(tmp, { recursive: true, force: true });
 });
 
@@ -75,4 +80,30 @@ it('does not revive a deleted applied title', async () => {
     const final = await loadState();
     expect(final.processed.fifth).toBe(now + 4);
     expect(final.appliedTitles.fifth).toBeUndefined();
+});
+
+it('updates the caller copy when the state file cannot be written', async () => {
+    const blocker = join(tmp, 'blocker');
+    await fsp.writeFile(blocker, '');
+    process.env.SESSION_NAMER_STATE = join(blocker, 'state.json');
+    const state: State = { processed: {}, appliedTitles: {} };
+    const now = Date.now();
+    await expect(updateState(state, (current) => ({
+        processed: { ...current.processed, blocked: now },
+        appliedTitles: current.appliedTitles,
+    }))).resolves.toBeUndefined();
+    expect(state.processed.blocked).toBe(now);
+});
+
+it('does not overwrite an unreadable state file', async () => {
+    const file = process.env.SESSION_NAMER_STATE as string;
+    await fsp.writeFile(file, '{broken');
+    const state: State = { processed: {}, appliedTitles: {} };
+    const now = Date.now();
+    await updateState(state, (current) => ({
+        processed: { ...current.processed, kept: now },
+        appliedTitles: current.appliedTitles,
+    }));
+    expect(await fsp.readFile(file, 'utf8')).toBe('{broken');
+    expect(state.processed.kept).toBe(now);
 });
