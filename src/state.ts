@@ -232,7 +232,8 @@ export async function loadState(log?: LogFn): Promise<State> {
  * best effort. The immediate update keeps event handlers consistent while
  * the lock and the file write are pending. Persistence re-reads the file
  * under the lock so a stale in-memory copy cannot drop another instance's
- * entries. This function never throws.
+ * processed entries; applied titles are not read back, because each caller
+ * records only its own renames. This function never throws.
  * @param state caller's state, updated before persistence
  * @param mutate pure function returning the state to persist
  * @param log optional leveled logger for lock and write failures
@@ -268,16 +269,16 @@ export async function updateState(
                 return;
             }
             // Keep the caller's entries (including changes from a failed
-            // write) and add the entries another instance persisted.
+            // write) and add the processed entries another instance
+            // persisted. Applied titles belong to the caller's own sessions,
+            // so taking the disk copy would put back one the caller removed
+            // while this write was in flight.
             const merged = prunedState({
                 processed: {
                     ...written.processed,
                     ...state.processed,
                 },
-                appliedTitles: {
-                    ...written.appliedTitles,
-                    ...state.appliedTitles,
-                },
+                appliedTitles: state.appliedTitles,
             });
             const target = state;
             target.processed = merged.processed;

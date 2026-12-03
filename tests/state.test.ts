@@ -82,6 +82,28 @@ it('does not revive a deleted applied title', async () => {
     expect(final.appliedTitles.fifth).toBeUndefined();
 });
 
+it('does not revive an applied title deleted while its write is pending', async () => {
+    const state = await loadState();
+    const now = Date.now();
+    const added = updateState(state, (current) => ({
+        processed: { ...current.processed, sixth: now + 5 },
+        appliedTitles: {
+            ...current.appliedTitles,
+            sixth: '[project] Sixth',
+        },
+    }));
+    // Runs before the first write takes the lock, as a manual rename event
+    // does while a rename's markProcessed write is still in flight.
+    const removed = updateState(state, (current) => {
+        const appliedTitles = { ...current.appliedTitles };
+        delete appliedTitles.sixth;
+        return { processed: current.processed, appliedTitles };
+    });
+    await Promise.all([added, removed]);
+    expect(state.processed.sixth).toBe(now + 5);
+    expect(state.appliedTitles.sixth).toBeUndefined();
+});
+
 it('updates the caller copy when the state file cannot be written', async () => {
     const blocker = join(tmp, 'blocker');
     await fsp.writeFile(blocker, '');
