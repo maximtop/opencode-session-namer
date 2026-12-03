@@ -23,7 +23,7 @@ import { HostProtocol } from './host';
 import { rememberSession } from './session-cache';
 import type { NamingHost, NamingEvent } from './host';
 import { loadConfig } from './config';
-import { loadState, saveState } from './state';
+import { loadState, updateState } from './state';
 import { createRenamer } from './rename';
 import { classifyTitleChange } from './tracking';
 import type {
@@ -153,11 +153,15 @@ export const createLifecycle = async (host: NamingHost) => {
         sessionID: string,
         appliedTitle?: string,
     ): Promise<void> => {
-        state.processed[sessionID] = Date.now();
-        if (appliedTitle) {
-            state.appliedTitles[sessionID] = appliedTitle;
-        }
-        await saveState(state, log);
+        await updateState(state, (current) => ({
+            processed: {
+                ...current.processed,
+                [sessionID]: Date.now(),
+            },
+            appliedTitles: appliedTitle
+                ? { ...current.appliedTitles, [sessionID]: appliedTitle }
+                : current.appliedTitles,
+        }), log);
     };
 
     /**
@@ -180,8 +184,11 @@ export const createLifecycle = async (host: NamingHost) => {
         if (!(sessionID in state.appliedTitles)) {
             return;
         }
-        delete state.appliedTitles[sessionID];
-        await saveState(state, log);
+        await updateState(state, (current) => {
+            const appliedTitles = { ...current.appliedTitles };
+            delete appliedTitles[sessionID];
+            return { processed: current.processed, appliedTitles };
+        }, log);
     };
 
     const rename = createRenamer({
