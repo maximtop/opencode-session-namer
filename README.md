@@ -33,7 +33,7 @@ An [opencode](https://opencode.ai) plugin that gives sessions meaningful names, 
 
 - **Renames exactly once per session** (tracked in a state file, survives restarts). Later manual renames are never overridden.
 - **A manual/external title is never replaced.** The plugin tracks title-change events: the first title set right after the first user message is assumed to be opencode's auto-title and may be replaced; any other title marks the session as foreign.
-- The rename fires ~10s after the first user message (falling back to the first `session.idle` for sessions restored before the plugin saw them). If a title recorded as the built-in auto-title is written again over ours before the first idle, our title is re-applied exactly once; a change from any other source — including a manual rename — wins immediately and closes that correction window. After the first idle, later changes are never touched.
+- The rename fires ~10s after the first user message (falling back to the end of the first turn — `session.idle` on V1, `session.execution.*` on V2 — for sessions restored before the plugin saw them). If a title recorded as the built-in auto-title is written again over ours before the end of the first turn, our title is re-applied exactly once; a change from any other source — including a manual rename — wins immediately and closes that correction window. After the end of the first turn, later changes are never touched.
 - No LLM calls by default; naming is deterministic. Failures never break the session — the plugin just logs and moves on.
 
 On V2, a restored session may expose only history after compaction. When
@@ -118,7 +118,7 @@ All optional; create `~/.config/opencode/session-namer.json` to override:
 | `smartShorten` | `false` | Shorten overlong titles with an LLM instead of a hard word-cut. |
 | `smartShortenModel` | `null` | `provider/model` for both model helpers; otherwise V1 uses `small_model`/host default and V2 uses the host default. |
 | `prLinkLlm` | `false` | When no PR link is found in the first message, ask a tool-free model helper which GitHub PR it references; the reply is validated before use. |
-| `renameDelayMs` | `10000` | Delay after the first user message (or first idle) before renaming. |
+| `renameDelayMs` | `10000` | Delay after the first user message (or the end of the first turn) before renaming. |
 
 ### Environment overrides
 

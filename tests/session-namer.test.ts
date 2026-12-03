@@ -41,6 +41,32 @@ type Hooks = NonNullable<Awaited<ReturnType<Plugin>>>;
  */
 type Ctx = Parameters<Plugin>[0];
 
+/**
+ * An event decoded by the V2 plugin stream.
+ */
+type Ev = ReturnType<PluginV2.Context['event']['subscribe']> extends
+AsyncIterable<infer Event> ? Event : never;
+
+/**
+ * Successful execution event.
+ */
+type Succeeded = Extract<Ev, { type: 'session.execution.succeeded' }>;
+
+/**
+ * Failed execution event.
+ */
+type Failed = Extract<Ev, { type: 'session.execution.failed' }>;
+
+/**
+ * Interrupted execution event.
+ */
+type Interrupted = Extract<Ev, { type: 'session.execution.interrupted' }>;
+
+/**
+ * Started execution event.
+ */
+type Started = Extract<Ev, { type: 'session.execution.started' }>;
+
 // Portable fixtures: plain git projects (one on a keyed branch, one
 // branchless), a linked-worktree pair, a symlinked `.git` entry, and a
 // directory with no `.git` at all. They live in `.test-fixtures/` inside
@@ -2581,6 +2607,108 @@ it('V2 known locationless events do not need a session lookup', async () => {
         await sleep(100);
         expect(reads).toBe(0);
         expect(writes).toHaveLength(0);
+    } finally {
+        await cleanup();
+    }
+});
+
+it('V2 execution outcomes close the idle window', () => {
+    const sessionID = 'ses_execution' as Succeeded['data']['sessionID'];
+    const base = {
+        id: 'evt_execution' as Succeeded['id'],
+        created: 1,
+        durable: {
+            aggregateID: 'ses_execution',
+            seq: 1 as Succeeded['durable']['seq'],
+            version: 0 as Succeeded['durable']['version'],
+        },
+    };
+    const idle = {
+        type: EventType.SessionIdle,
+        properties: { sessionID },
+    };
+    const succeeded = {
+        ...base,
+        type: 'session.execution.succeeded',
+        data: { sessionID },
+    } satisfies Succeeded;
+    const failed = {
+        ...base,
+        type: 'session.execution.failed',
+        data: {
+            sessionID,
+            error: { type: 'unknown', message: 'failed' },
+        },
+    } satisfies Failed;
+    const interrupted = {
+        ...base,
+        type: 'session.execution.interrupted',
+        data: { sessionID, reason: 'user' },
+    } satisfies Interrupted;
+    const shutdown = {
+        ...base,
+        type: 'session.execution.interrupted',
+        data: { sessionID, reason: 'shutdown' },
+    } satisfies Interrupted;
+    const started = {
+        ...base,
+        type: 'session.execution.started',
+        data: { sessionID },
+    } satisfies Started;
+    expect(V2Host.normalizeEvent(succeeded)).toEqual(idle);
+    expect(V2Host.normalizeEvent(failed)).toEqual(idle);
+    expect(V2Host.normalizeEvent(interrupted)).toEqual(idle);
+    expect(V2Host.normalizeEvent(shutdown)).toBeUndefined();
+    expect(V2Host.normalizeEvent(started)).toBeUndefined();
+});
+
+it('V2 execution success closes the correction window', async () => {
+    const session = freshSession({ title: '' });
+    const { context, writes } = makeV2Context(session, [
+        { type: 'user', text: 'fix AG-62967', time: { created: 1 } },
+    ]);
+    const push = attachV2Events(context);
+    const cleanup = await new V2Host(context).setup();
+    try {
+        push({
+            type: 'session.created',
+            location: context.location,
+            durable: { seq: 1 },
+            data: {
+                sessionID: session.id,
+                location: context.location,
+                parentID: undefined,
+            },
+        });
+        push({
+            type: 'session.inbox.enqueued',
+            durable: { seq: 2 },
+            data: { sessionID: session.id, item: { type: 'user' } },
+        });
+        session.title = 'Host auto title';
+        push({
+            type: 'session.renamed',
+            location: context.location,
+            durable: { seq: 3 },
+            data: { sessionID: session.id, title: 'Host auto title' },
+        });
+        expect(await waitFor(() => writes.length === 1)).toBe(true);
+        push({
+            type: 'session.execution.succeeded',
+            location: context.location,
+            durable: { seq: 4 },
+            data: { sessionID: session.id },
+        });
+        await sleep(50);
+        session.title = 'Host auto title';
+        push({
+            type: 'session.renamed',
+            location: context.location,
+            durable: { seq: 5 },
+            data: { sessionID: session.id, title: 'Host auto title' },
+        });
+        await sleep(100);
+        expect(writes).toHaveLength(1);
     } finally {
         await cleanup();
     }
