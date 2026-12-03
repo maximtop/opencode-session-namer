@@ -30,17 +30,17 @@ export enum EventType {
     /**
      * A V2 turn finishing successfully.
      */
-    ExecutionSucceeded = 'session.execution.succeeded',
+    SessionExecutionSucceeded = 'session.execution.succeeded',
 
     /**
      * A V2 turn failing.
      */
-    ExecutionFailed = 'session.execution.failed',
+    SessionExecutionFailed = 'session.execution.failed',
 
     /**
      * A V2 turn interrupted. A shutdown keeps the turn resumable.
      */
-    ExecutionInterrupted = 'session.execution.interrupted',
+    SessionExecutionInterrupted = 'session.execution.interrupted',
 
     /**
      * V1 message update and normalized user interaction.
