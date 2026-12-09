@@ -6,6 +6,14 @@ The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.1](https://github.com/maximtop/opencode-session-namer/compare/v0.4.0...v0.4.1) (2026-12-09)
+
+
+### Bug Fixes
+
+* end the V2 correction window on execution outcomes ([#17](https://github.com/maximtop/opencode-session-namer/issues/17)) ([172b9f6](https://github.com/maximtop/opencode-session-namer/commit/172b9f6b5dd24fd5b32a95bbe51a657ec0e7ef0d))
+* keep concurrent state writes from dropping entries ([#18](https://github.com/maximtop/opencode-session-namer/issues/18)) ([23fadd9](https://github.com/maximtop/opencode-session-namer/commit/23fadd965fd0c9e5019a454603ece18be3bb5cf3))
+
 ## [0.4.0](https://github.com/maximtop/opencode-session-namer/compare/v0.3.0...v0.4.0) (2026-10-16)
 
 
