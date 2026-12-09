@@ -28,6 +28,21 @@ export enum EventType {
     SessionIdle = 'session.idle',
 
     /**
+     * A V2 turn finishing successfully.
+     */
+    SessionExecutionSucceeded = 'session.execution.succeeded',
+
+    /**
+     * A V2 turn failing.
+     */
+    SessionExecutionFailed = 'session.execution.failed',
+
+    /**
+     * A V2 turn interrupted. A shutdown keeps the turn resumable.
+     */
+    SessionExecutionInterrupted = 'session.execution.interrupted',
+
+    /**
      * V1 message update and normalized user interaction.
      */
     MessageUpdated = 'message.updated',
