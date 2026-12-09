@@ -232,8 +232,8 @@ export async function loadState(log?: LogFn): Promise<State> {
  * best effort. The immediate update keeps event handlers consistent while
  * the lock and the file write are pending. Persistence re-reads the file
  * under the lock so a stale in-memory copy cannot drop another instance's
- * processed entries; applied titles are not read back, because each caller
- * records only its own renames. This function never throws.
+ * entries. The caller's copy keeps its own applied titles: the disk's are
+ * not merged back into it. This function never throws.
  * @param state caller's state, updated before persistence
  * @param mutate pure function returning the state to persist
  * @param log optional leveled logger for lock and write failures
